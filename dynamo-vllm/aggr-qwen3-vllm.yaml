@@ -1,0 +1,102 @@
+apiVersion: nvidia.com/v1alpha1
+kind: DynamoGraphDeployment
+metadata:
+  name: dynamo-aggr-qwen3-vllm
+  namespace: runai-astra-project
+  annotations:
+#    nvidia.com/kai-scheduler-queue: runai-astra-project
+spec:
+  services:
+    Frontend:
+      dynamoNamespace: dynamo-aggr-qwen3-vllm
+      componentType: frontend
+      replicas: 2
+      extraPodSpec:
+        schedulerName: runai-scheduler
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        securityContext:
+          seccompProfile:
+            type: RuntimeDefault
+        volumes:
+          - name: dynamo-storage
+            persistentVolumeClaim:
+              claimName: dynamo-nfs-storage
+        mainContainer:
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.7.0
+          workingDir: /workspace/components/backends/vllm
+          volumeMounts:
+            - name: dynamo-storage
+              mountPath: /workspace/models
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+      envs:
+        - name: DYN_ROUTER_MODE
+          value: kv
+        - name: HF_HOME
+          value: "/workspace/models"
+        - name: OTEL_EXPORT_ENABLED
+          value: "true"
+        - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+          value: "http://tempo.runai-astra-project.svc.cluster.local:4317"
+        - name: OTEL_SERVICE_NAME
+          value: "dynamo-frontend-aggr-qwen3-vllm"
+
+    VllmWorker:
+      dynamoNamespace: dynamo-aggr-qwen3-vllm
+      envFromSecret: hf-token-secret
+      componentType: worker
+      replicas: 2
+      resources:
+        requests:
+          gpu: "1"
+        limits:
+          gpu: "1"
+      extraPodSpec:
+        schedulerName: runai-scheduler
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        securityContext:
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumes:
+          - name: dynamo-storage
+            persistentVolumeClaim:
+              claimName: dynamo-nfs-storage
+        mainContainer:
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.7.0
+          workingDir: /workspace/components/backends/vllm
+          volumeMounts:
+            - name: dynamo-storage
+              mountPath: /workspace/models
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - python3 -m dynamo.vllm --model Qwen/Qwen3-0.6B --enable-prefix-caching --max-num-seqs 16
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+      envs:
+        - name: DYN_LOG
+          value: "debug"
+        - name: HF_HOME
+          value: "/workspace/models"
+        - name: OTEL_EXPORT_ENABLED
+          value: "true"
+        - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+          value: "http://tempo.runai-astra-project.svc.cluster.local:4317"
+        - name: OTEL_SERVICE_NAME
+          value: "dynamo-vllm-worker-aggr-qwen3-vllm"
