@@ -1,0 +1,137 @@
+apiVersion: nvidia.com/v1alpha1
+kind: DynamoGraphDeployment
+metadata:
+  name: dynamo-vllm-omri-disagg
+  namespace: runai-astra-project
+  annotations:
+#    nvidia.com/kai-scheduler-queue: runai-astra-project
+spec:
+  services:
+    Frontend:
+      dynamoNamespace: dynamo-vllm-omri-disagg
+      componentType: frontend
+      replicas: 1
+      extraPodSpec:
+        schedulerName: runai-scheduler
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        securityContext:
+          seccompProfile:
+            type: RuntimeDefault
+        volumes:
+          - name: dynamo-storage
+            persistentVolumeClaim:
+              claimName: dynamo-nfs-storage
+        mainContainer:
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.7.0
+          workingDir: /workspace/components/backends/vllm
+          volumeMounts:
+            - name: dynamo-storage
+              mountPath: /workspace/models
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+      envs:
+        - name: DYN_ROUTER_MODE
+          value: kv
+        - name: HF_HOME
+          value: "/workspace/models"
+
+    VllmDecodeWorker:
+      dynamoNamespace: dynamo-vllm-omri-disagg
+      envFromSecret: hf-token-secret
+      componentType: worker
+      replicas: 1
+      resources:
+        requests:
+          gpu: "1"
+        limits:
+          gpu: "1"
+      extraPodSpec:
+        schedulerName: runai-scheduler
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        securityContext:
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumes:
+          - name: dynamo-storage
+            persistentVolumeClaim:
+              claimName: dynamo-nfs-storage
+        mainContainer:
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.7.0
+          workingDir: /workspace/components/backends/vllm
+          volumeMounts:
+            - name: dynamo-storage
+              mountPath: /workspace/models
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - python3 -m dynamo.vllm --model Qwen/Qwen3-0.6B
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+      envs:
+        - name: DYN_LOG
+          value: "debug"
+        - name: HF_HOME
+          value: "/workspace/models"
+
+    VllmPrefillWorker:
+      dynamoNamespace: dynamo-vllm-omri-disagg
+      envFromSecret: hf-token-secret
+      componentType: worker
+      replicas: 1
+      resources:
+        requests:
+          gpu: "1"
+        limits:
+          gpu: "1"
+      extraPodSpec:
+        schedulerName: runai-scheduler
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        securityContext:
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        volumes:
+          - name: dynamo-storage
+            persistentVolumeClaim:
+              claimName: dynamo-nfs-storage
+        mainContainer:
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.7.0
+          workingDir: /workspace/components/backends/vllm
+          volumeMounts:
+            - name: dynamo-storage
+              mountPath: /workspace/models
+          command:
+            - /bin/sh
+            - -c
+          args:
+            - python3 -m dynamo.vllm --model Qwen/Qwen3-0.6B --is-prefill-worker
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+      envs:
+        - name: DYN_LOG
+          value: "debug"
+        - name: HF_HOME
+          value: "/workspace/models"
