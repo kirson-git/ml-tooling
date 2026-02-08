@@ -1,0 +1,94 @@
+apiVersion: nvidia.com/v1alpha1
+kind: DynamoGraphDeployment
+metadata:
+  name: dynamo-aggr-qwen3
+  namespace: runai-astra-project
+spec:
+  services:
+    Frontend:
+      componentType: frontend
+      dynamoNamespace: dynamo-aggr-qwen3
+      envs:
+      - name: DYN_ROUTER_MODE
+        value: kv
+      - name: DYN_ROUTER_TTL
+        value: "600"
+      - name: PYTHONHASHSEED
+        value: "0"
+      extraPodSpec:
+        mainContainer:
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.8.1
+          name: ""
+          resources: {}
+          workingDir: /workspace/components/backends/vllm
+        tolerations:
+        - effect: NoSchedule
+          key: nims/node-type
+          operator: Equal
+          value: gpu
+      replicas: 1
+    VllmDecodeWorker:
+      componentType: worker
+      dynamoNamespace: dynamo-aggr-qwen3
+      envFromSecret: hf-token-secret
+      envs:
+      - name: DYN_SYSTEM_PORT
+        value: "9090"
+      - name: DYN_LOG
+        value: debug
+      - name: HF_HOME
+        value: /workspace/models
+      - name: TRANSFORMERS_CACHE
+        value: /workspace/models
+      - name: PYTHONHASHSEED
+        value: "0"
+      extraPodSpec:
+        mainContainer:
+          args:
+          - python3 -m dynamo.vllm --model Qwen/Qwen3-0.6B --enable-prefix-caching
+            --max-num-seqs 16 --load-format runai_streamer
+          command:
+          - /bin/sh
+          - -c
+          image: nvcr.io/nvidia/ai-dynamo/vllm-runtime:0.8.1
+          name: ""
+          resources: {}
+          startupProbe:
+            failureThreshold: 200
+            httpGet:
+              path: /health
+              port: 9090
+            periodSeconds: 10
+          volumeMounts:
+          - mountPath: /workspace/models
+            name: model-storage
+          workingDir: /workspace/components/backends/vllm
+        tolerations:
+        - effect: NoSchedule
+          key: nims/node-type
+          operator: Equal
+          value: gpu
+        volumes:
+        - name: model-storage
+          persistentVolumeClaim:
+            claimName: dynamo-nfs-storage
+      livenessProbe:
+        failureThreshold: 100
+        httpGet:
+          path: /live
+          port: 9090
+        periodSeconds: 5
+        timeoutSeconds: 30
+      readinessProbe:
+        failureThreshold: 200
+        httpGet:
+          path: /health
+          port: 9090
+        periodSeconds: 10
+        timeoutSeconds: 30
+      replicas: 2
+      resources:
+        limits:
+          gpu: "1"
+        requests:
+          gpu: "1"
